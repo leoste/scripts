@@ -13,7 +13,7 @@ VF = "scale='if(gt(iw,ih),-2,1080)':'if(gt(iw,ih),1080,-2)'"  # lühem külg 108
 VIDEO = ["-c:v", "libx265", "-crf", "24", "-preset", "medium", "-tag:v", "hvc1",
          "-x265-params", "log-level=error"]
 HINNANG_MBPS = 6  # oletatav bitikiirus pärast kodeerimist, ainult säästu hinnanguks
-GB, MB = 1024 ** 3, 1024 ** 2
+GB = 1024 ** 3
 
 
 def probe(tee):  # faili info; kui faili ei saa lugeda, jääb lyhem 0
@@ -144,17 +144,19 @@ if input('\nOriginaalid kustutatakse pärast edukat kodeerimist. Alustamiseks ki
 
 # 2) Kodeeri. Originaal asendatakse ainult siis, kui uus fail on kontrollitult korras ja väiksem.
 saast, vead = 0, []
-for i, f in enumerate(plaan, 1):
+for f in plaan:
     vana, siht = f["tee"], f["siht"]
     ajutine = os.path.splitext(vana)[0] + ".tmp.mp4"
     heli = ["-c:a", "copy"] if f["aac"] else ["-c:a", "aac", "-b:a", "256k"]
-    print(f"\n[{i}/{len(plaan)}] {rel(vana)}", flush=True)  # enne ffmpeg'i väljundit ka logifailis
+    print(rel(vana), end="", flush=True)  # rida lõpetatakse, kui fail on valmis
     try:
-        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-stats", "-y", "-i", vana,
+        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", vana,
                             "-map", "0:v:0", "-map", "0:a?", "-vf", VF, *VIDEO, *heli, "-map_metadata", "0",
-                            "-movflags", "+faststart+use_metadata_tags", ajutine])
-        if r.returncode != 0:
-            raise RuntimeError(f"ffmpeg lõpetas veaga (kood {r.returncode})")
+                            "-movflags", "+faststart+use_metadata_tags", ajutine],
+                           capture_output=True, encoding="utf-8", errors="replace")
+        if r.returncode != 0:  # ffmpeg'i esimene veateade on enamasti põhjus, järgmised on tagajärjed
+            pohjus = next((rida.strip() for rida in r.stderr.splitlines() if rida.strip()), "")
+            raise RuntimeError(f"ffmpeg kood {r.returncode}: {pohjus}")
         uus = probe(ajutine)
         if not uus["lyhem"] or abs(uus["kestus"] - f["kestus"]) > 1:
             raise RuntimeError("uue faili kestus ei klapi originaaliga")
@@ -167,10 +169,10 @@ for i, f in enumerate(plaan, 1):
             os.rename(ajutine, siht)   # enne uus paika, alles siis vana ära
             os.remove(vana)
         saast += f["suurus"] - uus["suurus"]
-        print(f"  OK: {f['suurus']/MB:.0f} MB → {uus['suurus']/MB:.0f} MB")
+        print()
     except Exception as e:
         vead.append(f"{rel(vana)}: {e}")
-        print(f"  VIGA: {e}. Originaal jääb alles.")
+        print(f" [FAIL] {e}")
     finally:
         if os.path.exists(ajutine):  # ka Ctrl+C korral
             os.remove(ajutine)
